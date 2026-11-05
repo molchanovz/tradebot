@@ -161,10 +161,16 @@ func TestIsOzonHost(t *testing.T) {
 
 func TestFbsPostingArticles(t *testing.T) {
 	var p FbsPosting
-	assert.Empty(t, p.UnitArticles())
+	assert.Zero(t, p.Units())
+	assert.Zero(t, p.ArticleCount())
 	assert.Empty(t, p.FirstArticle())
 
 	p.Products = []PostingProduct{{OfferID: "A", Quantity: 2}, {OfferID: "B", Quantity: 1}}
-	assert.Equal(t, []string{"A", "A", "B"}, p.UnitArticles())
+	assert.Equal(t, 3, p.Units())
+	assert.Equal(t, 2, p.ArticleCount())
 	assert.Equal(t, "A", p.FirstArticle())
+
+	p.Products = []PostingProduct{{OfferID: "A", Quantity: 6}}
+	assert.Equal(t, 6, p.Units())
+	assert.Equal(t, 1, p.ArticleCount())
 }

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -292,7 +295,7 @@ func TestStickerLayout(t *testing.T) {
 	}
 
 	t.Run("horizontal label: barcode full width, composition centered", func(t *testing.T) {
-		label, rotate, barcode := stickerLayout(1.85, 1.5)
+		label, rotate, barcode, caption := stickerLayout(1.85, 1.5, false)
 		assert.False(t, rotate)
 		inPage(t, label, false)
 		inPage(t, barcode, false)
@@ -301,10 +304,11 @@ func TestStickerLayout(t *testing.T) {
 		assert.InDelta(t, labelAreaW/1.5, barcode.h, 0.01, "в своих пропорциях")
 		assert.InDelta(t, label.y+label.h+labelBarcodeGap, barcode.y, 0.01, "баркод сразу под этикеткой")
 		assert.InDelta(t, label.y, stickerH-(barcode.y+barcode.h), 0.01, "поля сверху и снизу равны")
+		assert.Zero(t, caption, "без подписи под неё нет места")
 	})
 
 	t.Run("tall rotated label shrinks the barcode to fit", func(t *testing.T) {
-		label, rotate, barcode := stickerLayout(0.6, 1.5)
+		label, rotate, barcode, _ := stickerLayout(0.6, 1.5, false)
 		assert.True(t, rotate)
 		inPage(t, label, true)
 		inPage(t, barcode, false)
@@ -313,4 +317,69 @@ func TestStickerLayout(t *testing.T) {
 		assert.InDelta(t, labelBottom+labelBarcodeGap, barcode.y, 0.01)
 		assert.InDelta(t, 1.5, barcode.w/barcode.h, 0.01)
 	})
+
+	t.Run("caption goes under the barcode", func(t *testing.T) {
+		for _, aspect := range []float64{1.85, 0.6} {
+			label, rotate, barcode, caption := stickerLayout(aspect, 1.5, true)
+			inPage(t, label, rotate)
+			inPage(t, barcode, false)
+			inPage(t, caption, false)
+
+			assert.InDelta(t, barcode.y+barcode.h+captionGap, caption.y, 0.01)
+			assert.InDelta(t, labelAreaW, caption.w, 0.01)
+			assert.InDelta(t, captionH, caption.h, 0.01)
+			assert.InDelta(t, 1.5, barcode.w/barcode.h, 0.01, "баркод в своих пропорциях")
+		}
+	})
+}
+
+func TestUnitsCaption(t *testing.T) {
+	posting := func(products ...ozon.PostingProduct) ozon.FbsPosting {
+		return ozon.FbsPosting{Products: products}
+	}
+
+	assert.Empty(t, unitsCaption(posting(ozon.PostingProduct{OfferID: "A", Quantity: 1})), "одна единица — без подписи")
+	assert.Equal(t, "6 шт.", unitsCaption(posting(ozon.PostingProduct{OfferID: "A", Quantity: 6})))
+	assert.Equal(t, "3 шт. (2 артикула)", unitsCaption(posting(
+		ozon.PostingProduct{OfferID: "A", Quantity: 2}, ozon.PostingProduct{OfferID: "B", Quantity: 1})))
+	assert.Equal(t, "5 шт. (5 артикулов)", unitsCaption(posting(
+		ozon.PostingProduct{OfferID: "A", Quantity: 1}, ozon.PostingProduct{OfferID: "B", Quantity: 1},
+		ozon.PostingProduct{OfferID: "C", Quantity: 1}, ozon.PostingProduct{OfferID: "D", Quantity: 1},
+		ozon.PostingProduct{OfferID: "E", Quantity: 1})))
+}
+
+func TestCaptionImage(t *testing.T) {
+	t.Chdir("../../..") // шрифт лежит в assets/ от корня репозитория
+	_, _, _, r := stickerLayout(1.85, 1.5, true)
+
+	for _, text := range []string{"6 шт.", "3 шт. (2 артикула)", "1000 шт. (12 артикулов)"} {
+		path := filepath.Join(t.TempDir(), "caption.png")
+		require.NoError(t, captionImage(text, path, r))
+
+		f, err := os.Open(path)
+		require.NoError(t, err)
+		img, err := png.Decode(f)
+		require.NoError(t, f.Close())
+		require.NoError(t, err)
+
+		b := img.Bounds()
+		assert.InDelta(t, r.w/r.h, float64(b.Dx())/float64(b.Dy()), 0.05, "картинка в пропорциях строки")
+
+		// текст есть и не обрезан: тёмные точки есть, но не у краёв картинки
+		dark := func(x, y int) bool {
+			c, _, _, _ := img.At(x, y).RGBA()
+			return c < 0x8000
+		}
+		var inked, atEdge bool
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				if dark(x, y) {
+					inked = true
+					atEdge = atEdge || x == b.Min.X || x == b.Max.X-1 || y == b.Min.Y || y == b.Max.Y-1
+				}
+			}
+		}
+		assert.True(t, inked, "%q нарисован", text)
+		assert.False(t, atEdge, "%q влезает в строку", text)
+	}
 }

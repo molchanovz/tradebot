@@ -64,16 +64,22 @@ type FbsPosting struct {
 	} `json:"financial_data"`
 }
 
-// UnitArticles — артикул каждой единицы товара в отправлении по порядку:
-// A ×2 и B ×1 дают A, A, B.
-func (p FbsPosting) UnitArticles() []string {
-	var articles []string
+// Units — сколько всего единиц товара в отправлении: A ×2 и B ×1 дают 3.
+func (p FbsPosting) Units() int {
+	var units int
 	for _, product := range p.Products {
-		for range product.Quantity {
-			articles = append(articles, product.OfferID)
-		}
+		units += product.Quantity
 	}
-	return articles
+	return units
+}
+
+// ArticleCount — сколько в отправлении разных артикулов.
+func (p FbsPosting) ArticleCount() int {
+	articles := make(map[string]struct{}, len(p.Products))
+	for _, product := range p.Products {
+		articles[product.OfferID] = struct{}{}
+	}
+	return len(articles)
 }
 
 // FirstArticle — артикул первого товара отправления или пустая строка, если товаров нет.

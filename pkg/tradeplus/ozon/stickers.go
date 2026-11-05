@@ -322,9 +322,10 @@ func unprintedError(info ozon.LabelTaskInfo) error {
 		len(unprinted), info.Status.PostingsCount, strings.Join(parts, ", "))
 }
 
-// buildStickers собирает итоговый PDF пачки: стикер на каждую единицу товара —
-// этикетка Озона её отправления и баркод артикула. У отправления с несколькими
-// единицами этикетка повторяется на каждом его стикере.
+// buildStickers собирает итоговый PDF пачки: стикер на каждое отправление —
+// этикетка Озона и баркод первого артикула. Отправление — это одна коробка: если при
+// сборке товары разложили по нескольким, Озон делает из каждой своё отправление
+// со своей этикеткой. Сколько единиц товара в коробке, подписано под баркодом.
 func buildStickers(batch []ozon.FbsPosting, labels *labelSource, batchNum int, progress *tradeplus.ProgressReporter, done, total int) (string, error) {
 	// по одной этикетки идут медленно — показываем каждую
 	stage, every := "Готовлю стикеры", 5
@@ -334,8 +335,7 @@ func buildStickers(batch []ozon.FbsPosting, labels *labelSource, batchNum int, p
 
 	combinedPDFs := make([]string, 0, len(batch))
 	for i, posting := range batch {
-		articles := posting.UnitArticles()
-		if len(articles) == 0 {
+		if posting.Units() == 0 {
 			return "", fmt.Errorf("в отправлении %s нет товаров", posting.PostingNumber)
 		}
 
@@ -344,13 +344,11 @@ func buildStickers(batch []ozon.FbsPosting, labels *labelSource, batchNum int, p
 			return "", fmt.Errorf("этикетка %s: %w", posting.PostingNumber, err)
 		}
 
-		for unit, article := range articles {
-			finalPDF := fmt.Sprintf("%s%s_%d.pdf", tradeplus.ReadyPath, posting.PostingNumber, unit+1)
-			if err = combineLabelWithBarcode(label, finalPDF, article); err != nil {
-				return "", fmt.Errorf("ошибка объединения PDF с баркодом: %w", err)
-			}
-			combinedPDFs = append(combinedPDFs, finalPDF)
+		finalPDF := fmt.Sprintf("%s%s.pdf", tradeplus.ReadyPath, posting.PostingNumber)
+		if err = combineLabelWithBarcode(label, finalPDF, posting.FirstArticle(), unitsCaption(posting)); err != nil {
+			return "", fmt.Errorf("ошибка объединения PDF с баркодом: %w", err)
 		}
+		combinedPDFs = append(combinedPDFs, finalPDF)
 
 		if n := done + i + 1; n%every == 0 && n != total {
 			progress.Stage(stage, n, total)
@@ -512,7 +510,8 @@ func (m StickerManager) getSortedFbsOrders(progress *tradeplus.ProgressReporter)
 }
 
 // Раскладка стикера 75×120 мм: сверху этикетка Озона (не больше labelAreaW×labelAreaH),
-// под ней через labelBarcodeGap баркод артикула той же ширины, вся композиция —
+// под ней через labelBarcodeGap баркод артикула той же ширины, под баркодом через
+// captionGap строка подписи высотой captionH (если она есть), вся композиция —
 // по центру стикера по высоте, с полями не меньше stickerMinMargin.
 const (
 	stickerW         = 75.0
@@ -520,7 +519,13 @@ const (
 	labelAreaW       = 65.0
 	labelAreaH       = 55.0
 	labelBarcodeGap  = 6.0
+	captionGap       = 2.0
+	captionH         = 7.0
 	stickerMinMargin = 3.0
+
+	// captionFontShare — кегль подписи в долях высоты строки; если подпись не влезает
+	// в ширину, он меньше.
+	captionFontShare = 0.8
 
 	// defaultBarcodeAspect — пропорции баркода, если картинку не удалось прочитать
 	// (картинки в assets/barcodes — 673×449).
@@ -532,23 +537,32 @@ type rect struct{ x, y, w, h float64 }
 
 // stickerLayout раскладывает стикер для этикетки и баркода с пропорциями labelAspect
 // и barcodeAspect (ширина / высота). rotate — повернуть этикетку на 90° вокруг её центра.
-func stickerLayout(labelAspect, barcodeAspect float64) (label rect, rotate bool, barcode rect) {
+// С withCaption под баркодом остаётся строка caption для подписи, иначе caption пустой.
+func stickerLayout(labelAspect, barcodeAspect float64, withCaption bool) (label rect, rotate bool, barcode, caption rect) {
 	labelW, labelH, rotate := labelLayout(labelAspect)
 	visualH := labelH
 	if rotate {
 		visualH = labelW
 	}
 
+	var captionSpace float64
+	if withCaption {
+		captionSpace = captionGap + captionH
+	}
+
 	barcodeW, barcodeH := labelAreaW, labelAreaW/barcodeAspect
-	if maxH := stickerH - 2*stickerMinMargin - visualH - labelBarcodeGap; barcodeH > maxH {
+	if maxH := stickerH - 2*stickerMinMargin - visualH - labelBarcodeGap - captionSpace; barcodeH > maxH {
 		barcodeW, barcodeH = maxH*barcodeAspect, maxH
 	}
 
-	top := (stickerH - (visualH + labelBarcodeGap + barcodeH)) / 2
+	top := (stickerH - (visualH + labelBarcodeGap + barcodeH + captionSpace)) / 2
 	centerY := top + visualH/2
 	label = rect{x: (stickerW - labelW) / 2, y: centerY - labelH/2, w: labelW, h: labelH}
 	barcode = rect{x: (stickerW - barcodeW) / 2, y: top + visualH + labelBarcodeGap, w: barcodeW, h: barcodeH}
-	return label, rotate, barcode
+	if withCaption {
+		caption = rect{x: (stickerW - labelAreaW) / 2, y: barcode.y + barcode.h + captionGap, w: labelAreaW, h: captionH}
+	}
+	return label, rotate, barcode, caption
 }
 
 // imageAspect — пропорции картинки в файле path (ширина / высота).
@@ -591,8 +605,9 @@ func labelLayout(aspect float64) (w, h float64, rotate bool) {
 }
 
 // combineLabelWithBarcode собирает стикер 75×120 мм: сверху этикетка Озона img
-// (повёрнутая, только если так она крупнее), снизу баркод артикула — см. stickerLayout.
-func combineLabelWithBarcode(img image.Image, outputPath, article string) error {
+// (повёрнутая, только если так она крупнее), под ней баркод артикула, под баркодом —
+// подпись caption, если она не пустая. См. stickerLayout.
+func combineLabelWithBarcode(img image.Image, outputPath, article, caption string) error {
 	tmpImg := outputPath + ".jpg"
 
 	defer os.Remove(tmpImg)
@@ -623,7 +638,7 @@ func combineLabelWithBarcode(img image.Image, outputPath, article string) error 
 	}
 
 	bounds := img.Bounds()
-	label, rotate, barcode := stickerLayout(float64(bounds.Dx())/float64(bounds.Dy()), barcodeAspect)
+	label, rotate, barcode, captionRect := stickerLayout(float64(bounds.Dx())/float64(bounds.Dy()), barcodeAspect, caption != "")
 
 	pdf := gofpdf.New("P", "mm", "", "")
 	pdf.AddPageFormat("P", gofpdf.SizeType{Wd: stickerW, Ht: stickerH})
@@ -641,7 +656,62 @@ func combineLabelWithBarcode(img image.Image, outputPath, article string) error 
 	pdf.ImageOptions(barcodePath, barcode.x, barcode.y, barcode.w, barcode.h, false,
 		gofpdf.ImageOptions{ImageType: "PNG"}, 0, "")
 
+	if caption != "" {
+		captionPath := outputPath + ".caption.png"
+		defer os.Remove(captionPath)
+		if err = captionImage(caption, captionPath, captionRect); err != nil {
+			return fmt.Errorf("подпись %q: %w", caption, err)
+		}
+		pdf.ImageOptions(captionPath, captionRect.x, captionRect.y, captionRect.w, captionRect.h, false,
+			gofpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+	}
+
 	return pdf.OutputFileAndClose(outputPath)
+}
+
+// unitsCaption — подпись под баркодом: сколько единиц товара в коробке. Для одной
+// единицы подписи нет. На стикере баркод только первого артикула, поэтому если
+// артикулов несколько, подпись говорит и об этом.
+func unitsCaption(p ozon.FbsPosting) string {
+	units := p.Units()
+	if units <= 1 {
+		return ""
+	}
+	caption := fmt.Sprintf("%d шт.", units)
+	if n := p.ArticleCount(); n > 1 {
+		word := "артикулов"
+		if n%10 >= 2 && n%10 <= 4 && (n%100 < 12 || n%100 > 14) {
+			word = "артикула"
+		}
+		caption += fmt.Sprintf(" (%d %s)", n, word)
+	}
+	return caption
+}
+
+// captionImage рисует text в PNG path размером с r: чёрным по белому, по центру,
+// шрифтом высотой captionFontShare строки или меньше — так, чтобы строка уместилась
+// в ширину. Текст картинкой, а не шрифтом в PDF: UTF-8 шрифт gofpdf кириллицу не выводит.
+func captionImage(text, path string, r rect) error {
+	const pxPerMM = 20
+	w, h := r.w*pxPerMM, r.h*pxPerMM
+
+	dc := gg.NewContext(int(w), int(h))
+	dc.SetRGB(1, 1, 1)
+	dc.Clear()
+
+	size := h * captionFontShare
+	if err := dc.LoadFontFace(tradeplus.FontPath, size); err != nil {
+		return err
+	}
+	if textW, _ := dc.MeasureString(text); textW > w*0.98 {
+		if err := dc.LoadFontFace(tradeplus.FontPath, size*w*0.98/textW); err != nil {
+			return err
+		}
+	}
+
+	dc.SetRGB(0, 0, 0)
+	dc.DrawStringAnchored(text, w/2, h/2, 0.5, 0.5)
+	return dc.SavePNG(path)
 }
 
 // Функция для создания изображения с текстом (артикул товара) и сохранения в PNG
