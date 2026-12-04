@@ -3,10 +3,10 @@ package app
 import (
 	"context"
 	"fmt"
-	"github.com/vmkteam/cron"
 	"net"
 	"net/http"
 	"time"
+
 	"tradebot/pkg/bot"
 	"tradebot/pkg/client/chatgptsrv"
 	"tradebot/pkg/db"
@@ -15,9 +15,12 @@ import (
 	"github.com/go-pg/pg/v10"
 	monitor "github.com/hypnoglow/go-pg-monitor"
 	"github.com/labstack/echo/v4"
+	"github.com/vmkteam/cron"
 	"github.com/vmkteam/embedlog"
 	"github.com/vmkteam/vfs"
 )
+
+// example
 
 type Config struct {
 	Database *pg.Options
@@ -36,11 +39,17 @@ type Config struct {
 		ChatGPTSrvURL string
 	}
 	Cron struct {
-		OzonWriter     cron.Schedule
-		YandexWriter   cron.Schedule
-		WBWriter       cron.Schedule
-		OrderCleaner   cron.Schedule
-		SendNewReviews cron.Schedule
+		OzonWriter       cron.Schedule
+		OzonShipments    cron.Schedule
+		OzonShipmentsAll cron.Schedule
+		YandexWriter     cron.Schedule
+		YandexShipments  cron.Schedule
+		WBWriter         cron.Schedule
+		WBShipments      cron.Schedule
+		WBShipmentsAll   cron.Schedule
+		OrderCleaner     cron.Schedule
+		FetchReviews     cron.Schedule
+		ProcessReviews   cron.Schedule
 	}
 	OpenAI struct {
 		Token string
