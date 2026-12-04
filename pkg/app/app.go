@@ -20,6 +20,8 @@ import (
 	"github.com/vmkteam/vfs"
 )
 
+// example
+
 type Config struct {
 	Database *pg.Options
 	Server   struct {
