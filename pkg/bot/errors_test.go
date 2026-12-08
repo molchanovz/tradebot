@@ -39,6 +39,15 @@ func TestUserError(t *testing.T) {
 		assert.Contains(t, userError(apiErr(http.StatusUnauthorized)), "API-ключ")
 	})
 
+	t.Run("expired key", func(t *testing.T) {
+		err := &apierr.Error{Market: apierr.MarketOzon, Method: "/v2/warehouse/list", Status: http.StatusForbidden,
+			Body: `{"code":7,"message":"Api-key has expired, generate a new one"}`}
+		text := userError(err)
+		assert.Contains(t, text, "срок действия API-ключа кабинета истёк")
+		assert.Contains(t, text, "/settings")
+		assert.NotContains(t, text, "generate a new one")
+	})
+
 	t.Run("server error", func(t *testing.T) {
 		assert.Contains(t, userError(apiErr(http.StatusBadGateway)), "сбой на стороне маркетплейса")
 	})

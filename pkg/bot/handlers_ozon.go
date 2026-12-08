@@ -146,7 +146,10 @@ func (m *Manager) ozonStickersHandler(ctx context.Context, bot *botlib.Bot, upda
 
 	warehouses, err := ozonClient.NewClient(clientID, cabinet.Key).Warehouses("")
 	if err != nil {
-		log.Println("Ошибка получения складов:", err)
+		log.Printf("ozonStickersHandler: cabinet=%d: %v", cabinetID, err)
+		if _, sendErr := SendTextMessage(ctx, bot, chatID, userError(err)); sendErr != nil {
+			log.Println(sendErr)
+		}
 		return
 	}
 
